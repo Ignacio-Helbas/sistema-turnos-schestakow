@@ -118,3 +118,15 @@ curl -I https://sistema-turnos-utn.web.app/
   - `.github/dependabot.yml`: Monitoreo continuo de vulnerabilidades para npm y GitHub Actions.
   - `.gitleaks.toml`: Reglas y excepciones para el escaneo de credenciales.
   - `tools/audit-cdn-sri.js`: Script Node.js de verificación de integridad de recursos externos.
+
+---
+
+## 7. Seguimiento de Deuda Técnica y Decisión Pendiente: Plan Spark vs. Plan Blaze
+
+> **Recordatorio abierto (P1):** La decisión arquitectónica entre mantenerse en **Firebase Plan Spark** o pasar a **Plan Blaze** sigue pendiente y determina directamente qué hacer con el directorio `functions/` y con `firebase-admin`.
+
+- **Situación actual (`functions/`):** El proyecto opera en Plan Spark, por lo que `functions/` no se despliega ni está conectado al frontend (0 invocaciones `httpsCallable`). Luego de aplicar `npm audit fix` sin `--force`, quedan 7 vulnerabilidades `high`/`critical` en `functions/` (`protobufjs` critical, `@fastify/busboy`, `@grpc/grpc-js`, `protobufjs-cli`, `google-gax`, `@google-cloud/firestore` y `firebase-admin`), todas dependientes de actualizar a `firebase-admin@14.x` (lo que implica una migración de API `v1 -> v2`).
+- **Tratamiento actual en CI:** En `.github/workflows/seguridad.yml`, el gate bloqueante (`dependency-audit`) valida únicamente dependencias de producción de la raíz (`npm audit --omit=dev --audit-level=high`) y la integridad SRI (`tools/audit-cdn-sri.js`). Tanto el audit completo de `devDependencies` de la raíz (tooling local de test/CLI que no se despliega en Hosting: 6 vulnerabilidades ligadas a `firebase@13.5.1` / `@firebase/rules-unit-testing@6.0.0` y `tar@7.5.24` acotado por `firebase-tools@15.40.0`) como el audit de `functions/` se ejecutan en el job separado `advisory-audit-report` con `continue-on-error: true` para conservar visibilidad sin bloquear despliegues de Hosting/Firestore.
+- **Acción requerida una vez tomada la decisión:**
+  1. **Si se elige Plan Blaze:** Planificar la migración a `firebase-admin@14.x` (y adaptación de API `v1 -> v2` en `functions/`), reconectar las invocaciones necesarias y mover `cd functions && npm audit --audit-level=high` al gate bloqueante de despliegue.
+  2. **Si se mantiene Plan Spark:** Archivar o retirar `functions/` del repositorio para eliminar deuda técnica y alertas sobre código backend que no se despliega.
