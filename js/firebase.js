@@ -5,6 +5,7 @@
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
     getAuth,
+    connectAuthEmulator,
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     signOut,
@@ -14,6 +15,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
     getFirestore,
+    connectFirestoreEmulator,
     collection,
     query,
     where,
@@ -56,11 +58,30 @@ export const db = getFirestore(app);
 export const functionsInstancia = getFunctions(app);
 
 // ==========================================
+// MODO EMULADOR LOCAL (OPT-IN SOLO EN LOCALHOST)
+// Activar únicamente con ?emulator=1 en localhost / 127.0.0.1
+// ==========================================
+const esEntornoLocalhost = typeof window !== "undefined"
+    && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+const solicitaEmulador = esEntornoLocalhost
+    && new URLSearchParams(window.location.search).get("emulator") === "1";
+
+export const MODO_EMULADOR_LOCAL = Boolean(solicitaEmulador);
+
+if (MODO_EMULADOR_LOCAL) {
+    connectFirestoreEmulator(db, "127.0.0.1", 8080);
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: false });
+    console.info(
+        "[Firebase] Modo EMULADOR LOCAL activo (Firestore 127.0.0.1:8080, Auth 127.0.0.1:9099). Ningún dato toca producción."
+    );
+}
+
+// ==========================================
 // FIREBASE APP CHECK (reCAPTCHA v3 Anti-Bot)
 // ==========================================
 export let appCheck = null;
 
-if (typeof window !== "undefined") {
+if (typeof window !== "undefined" && !MODO_EMULADOR_LOCAL) {
     try {
         const siteKey = window.RECAPTCHA_SITE_KEY || "";
         const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
@@ -88,6 +109,9 @@ export async function crearCuentaAuthSecundaria(email, password) {
     const secondaryAppName = `secondaryApp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const secondaryApp = initializeApp(firebaseConfig, secondaryAppName);
     const secondaryAuth = getAuth(secondaryApp);
+    if (MODO_EMULADOR_LOCAL) {
+        connectAuthEmulator(secondaryAuth, "http://127.0.0.1:9099", { disableWarnings: true });
+    }
     try {
         const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
         const uid = cred.user.uid;

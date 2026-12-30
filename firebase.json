@@ -19,6 +19,7 @@
     "public": ".",
     "ignore": [
       "firebase.json",
+      "firebase.emulator.json",
       "**/.*",
       "**/.*/**",
       "**/node_modules/**",

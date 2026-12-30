@@ -171,10 +171,32 @@ test('Regresión de Seguridad P0 - Controles Críticos', async (t) => {
         assert.ok(deployFiles.includes('turnero.html'), 'Debe incluir turnero.html');
         assert.ok(deployFiles.includes('img/LogoHospital.png'), 'Debe preservar img/LogoHospital.png');
         assert.ok(!deployFiles.some(f => f.startsWith('.git/') || f.startsWith('.venv/') || f.startsWith('.jdk21/') || f.startsWith('.github/')), 'No debe exponer directorios ocultos (.git, .venv, .jdk21, .github)');
-        assert.ok(!deployFiles.some(f => f.startsWith('dist/') || f.startsWith('presentacion') || f.startsWith('archivo/') || f.startsWith('scratch/') || f.startsWith('tools/')), 'No debe exponer carpetas internas');
+        assert.ok(!deployFiles.some(f => f.startsWith('dist/') || f.startsWith('presentacion') || f.startsWith('archivo/') || f.startsWith('scratch/') || f.startsWith('tools/') || f.startsWith('scripts/')), 'No debe exponer carpetas internas');
+        assert.ok(!deployFiles.includes('firebase.emulator.json'), 'No debe exponer firebase.emulator.json en Hosting');
         assert.ok(!deployFiles.some(f => f.endsWith('.docx') || f.endsWith('.log') || f.endsWith('.gif') || f === 'original_informe_apa.txt' || f === 'login_cargando.png'), 'No debe exponer documentos, logs ni capturas de raíz');
 
         const gitignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
         assert.match(gitignore, /^\.venv\/$/m, '.gitignore debe incluir .venv/');
+    });
+
+    await t.test('7. Consulta directa HC (js/consultorio.js): sin bypass "consulta_directa", resuelve turno real o abre modal Break-Glass y evita update en acceso', () => {
+        const src = fs.readFileSync(path.join(ROOT, 'js/consultorio.js'), 'utf8');
+
+        assert.doesNotMatch(src, /"consulta_directa"|'consulta_directa'/, 'No debe intentar escribir turnoId inventado "consulta_directa"');
+        assert.match(src, /abrirModal\(['"]modal-acceso-emergencia['"]\)/, 'Sin turno asignado debe abrir el flujo Break-Glass auditado');
+        assert.doesNotMatch(
+            src,
+            /setDoc\(doc\(db,\s*"pacientes",\s*pacienteId,\s*"acceso",\s*sesionActual\.uid\),[\s\S]{0,180}\{\s*merge:\s*true\s*\}/,
+            'llamarPaciente() no debe usar merge:true sobre acceso existente (dispararía update denegado)'
+        );
+    });
+
+    await t.test('8. Modo emulador opt-in (js/firebase.js): estrictamente acotado a localhost/127.0.0.1 y ?emulator=1', () => {
+        const src = fs.readFileSync(path.join(ROOT, 'js/firebase.js'), 'utf8');
+
+        assert.match(src, /connectFirestoreEmulator\(db,\s*"127\.0\.0\.1",\s*8080\)/, 'Debe conectar al emulador de Firestore local');
+        assert.match(src, /connectAuthEmulator\(auth,\s*"http:\/\/127\.0\.0\.1:9099"/, 'Debe conectar al emulador de Auth local');
+        assert.match(src, /hostname === "localhost" \|\| window\.location\.hostname === "127\.0\.0\.1"/, 'Debe restringir el modo emulador únicamente a localhost/127.0.0.1');
+        assert.match(src, /new URLSearchParams\(window\.location\.search\)\.get\("emulator"\) === "1"/, 'Debe requerir explícitamente el parámetro ?emulator=1');
     });
 });

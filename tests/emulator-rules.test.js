@@ -1869,4 +1869,120 @@ test('Reglas de Seguridad en Emulador de Firestore (Suite Dinámica)', async (su
         assert.strictEqual(snapColega.data().nombre, 'Dr. Cardiólogo');
         assert.strictEqual(snapColega.data().especialidad, 'Cardiología');
     });
+
+    // Caso 45: Consulta directa por DNI de paciente existente (resolución automática de turno real + Break-Glass auditado + no-update en re-entrada)
+    await suite.test('45. Consultorio: consulta por DNI vincula turno real si existe, exige Break-Glass auditado si no hay turno y no falla al reingresar', async () => {
+        const medUid = 'med_caso45';
+        const pacConTurnoId = 'pac_caso45_con_turno';
+        const pacSinTurnoId = 'pac_caso45_sin_turno';
+        const turnoRealId = 'TRN45AAA';
+
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(medUid).set({ rol: 'Médico', nombre: 'Dr. Caso 45', activo: true });
+            await db.collection('pacientes').doc(pacConTurnoId).set({
+                dni: '35000111',
+                nombre: 'Paciente',
+                apellido: 'Con Turno',
+                contacto: { celular: '2604000111', email: '' },
+                creadoEn: serverTimestamp(),
+                creadoPor: 'admin'
+            });
+            await db.collection('pacientes').doc(pacConTurnoId).collection('clinico').doc('resumen').set({
+                alergias: 'Ninguna',
+                antecedentes: 'Sano',
+                medicacion: 'Ninguna'
+            });
+            // Turno web real del médico sin pacienteId todavía (como reserva web)
+            await db.collection('turnos').doc(turnoRealId).set({
+                especialidad: 'Clínica Médica',
+                medico: 'Dr. Caso 45',
+                medicoUid: medUid,
+                fecha: '2026-12-31',
+                horario: '09:00',
+                pacienteNombre: 'Paciente Con Turno',
+                pacienteDni: '35000111',
+                pacienteCelular: '2604000111',
+                pacienteEmail: '',
+                codigoConfirmacion: turnoRealId,
+                canal: 'Web',
+                estado: 'Confirmado',
+                creadoEn: serverTimestamp()
+            });
+            await db.collection('pacientes').doc(pacSinTurnoId).set({
+                dni: '35000222',
+                nombre: 'Paciente',
+                apellido: 'Sin Turno',
+                contacto: { celular: '2604000222', email: '' },
+                creadoEn: serverTimestamp(),
+                creadoPor: 'admin'
+            });
+            await db.collection('pacientes').doc(pacSinTurnoId).collection('clinico').doc('resumen').set({
+                alergias: 'Ibuprofeno',
+                antecedentes: 'Asma',
+                medicacion: 'Salbutamol'
+            });
+        });
+
+        const medDb = testEnv.authenticatedContext(medUid).firestore();
+
+        // A) Paciente existente CON turno web sin pacienteId: el médico vincula pacienteId y crea acceso con turnoId real
+        await assertSucceeds(medDb.collection('turnos').doc(turnoRealId).update({ pacienteId: pacConTurnoId }));
+        await assertSucceeds(
+            medDb.collection('pacientes').doc(pacConTurnoId).collection('acceso').doc(medUid).set({
+                medicoUid: medUid,
+                turnoId: turnoRealId,
+                creadoEn: serverTimestamp()
+            })
+        );
+        const snapResumenA = await assertSucceeds(
+            medDb.collection('pacientes').doc(pacConTurnoId).collection('clinico').doc('resumen').get()
+        );
+        assert.strictEqual(snapResumenA.data().alergias, 'Ninguna');
+
+        // B) Paciente existente SIN turno: el viejo string "consulta_directa" es rechazado
+        await assertFails(
+            medDb.collection('pacientes').doc(pacSinTurnoId).collection('acceso').doc(medUid).set({
+                medicoUid: medUid,
+                turnoId: 'consulta_directa',
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // C) Paciente existente SIN turno mediante flujo Break-Glass auditado en batch: permitido y habilita lectura HC
+        const auditRef = medDb.collection('auditoria').doc('audit_caso45_bg');
+        const batchBg = medDb.batch();
+        batchBg.set(medDb.collection('pacientes').doc(pacSinTurnoId).collection('acceso').doc(medUid), {
+            medicoUid: medUid,
+            creadoEn: serverTimestamp(),
+            motivoEmergencia: 'Consulta espontánea por guardia sin turno asignado',
+            auditoriaId: auditRef.id
+        });
+        batchBg.set(auditRef, {
+            actorUid: medUid,
+            actorRol: 'Médico',
+            accion: 'ACCESO_EMERGENCIA',
+            pacienteId: pacSinTurnoId,
+            fecha: serverTimestamp(),
+            detalle: 'Acceso extraordinario de emergencia: Consulta espontánea por guardia sin turno asignado'
+        });
+        await assertSucceeds(batchBg.commit());
+
+        const snapResumenB = await assertSucceeds(
+            medDb.collection('pacientes').doc(pacSinTurnoId).collection('clinico').doc('resumen').get()
+        );
+        assert.strictEqual(snapResumenB.data().alergias, 'Ibuprofeno');
+
+        // D) Re-entrada con acceso ya existente: registrar solo auditoría (sin update sobre acceso) funciona
+        await assertSucceeds(
+            medDb.collection('auditoria').doc('audit_caso45_reentrada').set({
+                actorUid: medUid,
+                actorRol: 'Médico',
+                accion: 'ACCESO_EMERGENCIA',
+                pacienteId: pacSinTurnoId,
+                fecha: serverTimestamp(),
+                detalle: 'Reingreso justificado'
+            })
+        );
+    });
 });

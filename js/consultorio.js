@@ -33,7 +33,8 @@ import {
 } from "./ui.js";
 
 import {
-    obtenerSesionActual
+    obtenerSesionActual,
+    esRolAdministracion
 } from "./auth.js";
 
 import { ejecutarUnaVez } from "./guardia.js";
@@ -338,14 +339,71 @@ export async function abrirFichaPacienteHC(pacienteId, turnoId = null) {
         const pacData = pacSnap.data();
         pacienteActivoHC = { id: pacienteId, ...pacData, turnoId };
 
-        const accesoRef = doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid);
-        const accesoSnap = await getDoc(accesoRef);
-        if (!accesoSnap.exists()) {
-            await setDoc(accesoRef, {
-                medicoUid: sesionActual.uid,
-                turnoId: turnoId || "consulta_directa",
-                creadoEn: serverTimestamp()
-            });
+        const esAdmin = esRolAdministracion(sesionActual.rol);
+        if (!esAdmin) {
+            const accesoRef = doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid);
+            const accesoSnap = await getDoc(accesoRef);
+            if (!accesoSnap.exists()) {
+                let turnoIdValido = turnoId;
+
+                // Si llegó desde el buscador por DNI sin turnoId explícito, buscar un turno real
+                // asignado a este médico para vincular y habilitar el acceso automáticamente.
+                if (!turnoIdValido) {
+                    const snapTurnosMed = await getDocs(
+                        query(collection(db, "turnos"), where("medicoUid", "==", sesionActual.uid))
+                    );
+                    let turnoMatch = null;
+                    snapTurnosMed.forEach((d) => {
+                        if (turnoMatch) return;
+                        const t = d.data();
+                        if (t.pacienteId === pacienteId) {
+                            turnoMatch = { id: d.id, data: t };
+                        }
+                    });
+                    if (!turnoMatch && pacData.dni) {
+                        snapTurnosMed.forEach((d) => {
+                            if (turnoMatch) return;
+                            const t = d.data();
+                            if (t.pacienteDni === pacData.dni) {
+                                turnoMatch = { id: d.id, data: t };
+                            }
+                        });
+                    }
+                    if (turnoMatch) {
+                        if (!turnoMatch.data.pacienteId) {
+                            await updateDoc(doc(db, "turnos", turnoMatch.id), {
+                                pacienteId: pacienteId
+                            });
+                        }
+                        turnoIdValido = turnoMatch.id;
+                        pacienteActivoHC.turnoId = turnoIdValido;
+                    }
+                }
+
+                if (turnoIdValido) {
+                    await setDoc(accesoRef, {
+                        medicoUid: sesionActual.uid,
+                        turnoId: turnoIdValido,
+                        creadoEn: serverTimestamp()
+                    });
+                } else {
+                    // Sin turno asignado ni acceso previo: redirigir al flujo legítimo Break-Glass
+                    // auditado (motivo >= 10 caracteres + registro atómico en /auditoria).
+                    pacienteActivoHC = null;
+                    const elDni = document.getElementById('modal-emergencia-dni');
+                    const elMot = document.getElementById('modal-emergencia-motivo');
+                    if (elDni) elDni.value = pacData.dni || '';
+                    if (elMot) elMot.value = '';
+                    abrirModal('modal-acceso-emergencia');
+                    if (elMot) setTimeout(() => elMot.focus(), 50);
+                    mostrarToast(
+                        "Paciente sin turno vinculado: ingrese el motivo asistencial (mín. 10 caracteres) para habilitar el acceso auditado.",
+                        "info",
+                        5000
+                    );
+                    return;
+                }
+            }
         }
 
         await addDoc(collection(db, "auditoria"), {
@@ -838,12 +896,16 @@ export async function ejecutarAccesoEmergencia() {
         const batch = writeBatch(db);
         const auditRef = doc(collection(db, "auditoria"));
         const accesoRef = doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid);
-        batch.set(accesoRef, {
-            medicoUid: sesionActual.uid,
-            creadoEn: serverTimestamp(),
-            motivoEmergencia: motivo,
-            auditoriaId: auditRef.id
-        });
+        const accesoExistenteSnap = await getDoc(accesoRef);
+
+        if (!accesoExistenteSnap.exists()) {
+            batch.set(accesoRef, {
+                medicoUid: sesionActual.uid,
+                creadoEn: serverTimestamp(),
+                motivoEmergencia: motivo,
+                auditoriaId: auditRef.id
+            });
+        }
 
         batch.set(auditRef, {
             actorUid: sesionActual.uid,
@@ -981,12 +1043,16 @@ export async function llamarPaciente(idDoc) {
             console.warn("Aviso al emitir llamado en cartelera TV:", errLlamador);
         }
 
-        if (sesionActual && pacienteId) {
-            await setDoc(doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid), {
-                medicoUid: sesionActual.uid,
-                turnoId: idDoc,
-                creadoEn: serverTimestamp()
-            }, { merge: true });
+        if (sesionActual && pacienteId && !esRolAdministracion(sesionActual.rol)) {
+            const accesoRef = doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid);
+            const accesoSnap = await getDoc(accesoRef);
+            if (!accesoSnap.exists()) {
+                await setDoc(accesoRef, {
+                    medicoUid: sesionActual.uid,
+                    turnoId: idDoc,
+                    creadoEn: serverTimestamp()
+                });
+            }
         }
 
         if (pacienteId) {
