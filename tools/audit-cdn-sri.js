@@ -8,11 +8,11 @@
 import fs from 'fs';
 import path from 'path';
 
-const HTML_FILES = ['index.html', 'panel.html'];
+const HTML_FILES = ['index.html', 'panel.html', 'turnero.html'];
 const RE_SCRIPT = /<script\b([^>]*)>/gi;
 
 let totalCDNs = 0;
-let cdnsSinSRI = 0;
+let cdnsInseguros = 0;
 const hallazgos = [];
 
 console.log('=== Verificación de Cadena de Suministro y SRI ===\n');
@@ -37,37 +37,42 @@ for (const archivo of HTML_FILES) {
       totalCDNs++;
       const tieneSRI = /integrity=["']sha(256|384|512)-[^"']+["']/i.test(attrs);
       const tieneCrossOrigin = /crossorigin=["'](anonymous|use-credentials)["']/i.test(attrs);
+      const cumple = tieneSRI && tieneCrossOrigin;
 
       const hallazgo = {
         archivo,
         url,
         tieneSRI,
         tieneCrossOrigin,
-        riesgo: tieneSRI ? 'Bajo (Protegido por SRI)' : 'Alto (Sin protección criptográfica SRI)'
+        cumple,
+        riesgo: cumple
+          ? 'Bajo (Protegido por SRI y CrossOrigin)'
+          : 'Alto (Falta integridad SRI y/o atributo crossorigin)'
       };
 
       hallazgos.push(hallazgo);
-      if (!tieneSRI) {
-        cdnsSinSRI++;
+      if (!cumple) {
+        cdnsInseguros++;
       }
     }
   }
 }
 
 console.log(`Total de dependencias CDN detectadas: ${totalCDNs}`);
-console.log(`Dependencias SIN hash de integridad (SRI): ${cdnsSinSRI}\n`);
+console.log(`Dependencias SIN SRI o CrossOrigin: ${cdnsInseguros}\n`);
 
 for (const h of hallazgos) {
-  const icono = h.tieneSRI ? '✅' : '⚠️';
+  const icono = h.cumple ? '✅' : '⚠️';
   console.log(`${icono} [${h.archivo}] ${h.url}`);
   console.log(`   - SRI: ${h.tieneSRI ? 'PRESENTE' : 'FALTANTE'}`);
   console.log(`   - CrossOrigin: ${h.tieneCrossOrigin ? 'PRESENTE' : 'FALTANTE'}`);
   console.log(`   - Diagnóstico: ${h.riesgo}\n`);
 }
 
-if (cdnsSinSRI > 0) {
-  console.log(`[ALERTA DE SEGURIDAD] Se identificaron ${cdnsSinSRI} scripts cargados desde CDN sin fijación SRI.`);
-  console.log('Recomendación: Agregar atributos integrity="sha384-..." y crossorigin="anonymous", o alojar vendor localmente.');
+if (cdnsInseguros > 0) {
+  console.error(`[ALERTA DE SEGURIDAD] Se identificaron ${cdnsInseguros} scripts cargados desde CDN sin fijación SRI y/o crossorigin.`);
+  console.error('Recomendación: Agregar atributos integrity="sha384-..." y crossorigin="anonymous", o alojar vendor localmente.');
+  process.exit(1);
 } else {
-  console.log('✅ Todos los scripts externos cuentan con verificación de integridad SRI.');
+  console.log('✅ Todos los scripts externos cuentan con verificación de integridad SRI y crossorigin.');
 }

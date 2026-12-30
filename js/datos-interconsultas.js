@@ -379,21 +379,42 @@ export async function obtenerColegasMedicosDisponibles() {
 }
 
 /**
- * Obtiene los datos oficiales de un profesional médico desde su documento en usuarios/{uid}.
- * No confía en datos que el cliente pueda falsificar.
+ * Obtiene los datos oficiales de un profesional médico desde medicos_publicos/{uid}
+ * (colección pública de catálogo médico permitida por firestore.rules para cualquier colega).
+ * Solo consulta usuarios/{uid} como fallback cuando el médico consulta su propio perfil.
  * @param {string} uid
  * @returns {Promise<{nombre: string, especialidad: string}>}
  */
 export async function obtenerDatosOficialesMedico(uid) {
     if (!uid) return { nombre: "Profesional", especialidad: "Medicina" };
     try {
-        const snap = await getDoc(doc(db, "usuarios", uid));
-        if (snap.exists()) {
-            const d = snap.data();
+        const snapPub = await getDoc(doc(db, "medicos_publicos", uid));
+        if (snapPub.exists()) {
+            const d = snapPub.data();
             return {
-                nombre: d.nombre || d.correo || "Profesional",
+                nombre: d.nombre || "Profesional",
                 especialidad: d.especialidad || "Clínica Médica"
             };
+        }
+
+        const snapPubQuery = await getDocs(query(collection(db, "medicos_publicos"), where("medicoUid", "==", uid)));
+        if (!snapPubQuery.empty) {
+            const d = snapPubQuery.docs[0].data();
+            return {
+                nombre: d.nombre || "Profesional",
+                especialidad: d.especialidad || "Clínica Médica"
+            };
+        }
+
+        if (auth.currentUser && auth.currentUser.uid === uid) {
+            const snapPropio = await getDoc(doc(db, "usuarios", uid));
+            if (snapPropio.exists()) {
+                const d = snapPropio.data();
+                return {
+                    nombre: d.nombre || d.correo || "Profesional",
+                    especialidad: d.especialidad || "Clínica Médica"
+                };
+            }
         }
     } catch (_) {}
     return { nombre: "Profesional", especialidad: "Medicina" };

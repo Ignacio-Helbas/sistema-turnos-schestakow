@@ -1728,4 +1728,145 @@ test('Reglas de Seguridad en Emulador de Firestore (Suite Dinámica)', async (su
         await assertFails(adminInactivoDb.collection('usuarios').get());
         await assertFails(adminInactivoDb.collection('pacientes').doc('pac_privado_p0').get());
     });
+
+    // Caso 42 (P1 - 12a): Recepción libera /disponibilidad/{slotId} en batch al reprogramar o suspender por emergencia
+    await suite.test('42. P1 - Recepción: reprogramación y ausencia de emergencia cancelan turnos y eliminan sus slots de /disponibilidad en batch', async () => {
+        const recepUid = 'recep_p1_12a';
+        const medUid = 'med_p1_12a';
+        const fecha = '2026-11-18';
+        const turnoReprogId = 'TURNOP1REPROG01';
+        const turnoEmergId = 'TURNOP1EMERG002';
+        const slotReprogId = `${medUid}_${fecha}_0800`;
+        const slotEmergId = `${medUid}_${fecha}_0900`;
+
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(recepUid).set({ rol: 'Recepción', activo: true });
+            await db.collection('turnos').doc(turnoReprogId).set({
+                especialidad: 'Clínica Médica',
+                medico: 'Dr. Prueba P1',
+                medicoUid: medUid,
+                fecha,
+                horario: '08:00',
+                pacienteNombre: 'Carlos López',
+                pacienteDni: '30111222',
+                pacienteCelular: '2604111222',
+                canal: 'Presencial',
+                estado: 'Confirmado Presencial',
+                creadoEn: serverTimestamp(),
+                creadoPor: recepUid
+            });
+            await db.collection('disponibilidad').doc(slotReprogId).set({
+                medicoUid: medUid,
+                fecha,
+                horario: '08:00',
+                turnoId: turnoReprogId,
+                creadoEn: serverTimestamp()
+            });
+            await db.collection('turnos').doc(turnoEmergId).set({
+                especialidad: 'Clínica Médica',
+                medico: 'Dr. Prueba P1',
+                medicoUid: medUid,
+                fecha,
+                horario: '09:00',
+                pacienteNombre: 'Elena Díaz',
+                pacienteDni: '31222333',
+                pacienteCelular: '2604222333',
+                canal: 'Web',
+                estado: 'Confirmado',
+                creadoEn: serverTimestamp(),
+                creadoPor: null
+            });
+            await db.collection('disponibilidad').doc(slotEmergId).set({
+                medicoUid: medUid,
+                fecha,
+                horario: '09:00',
+                turnoId: turnoEmergId,
+                creadoEn: serverTimestamp()
+            });
+        });
+
+        const recepDb = testEnv.authenticatedContext(recepUid).firestore();
+
+        // 1. Reprogramación atómica (update turno + delete disponibilidad)
+        const batchReprog = recepDb.batch();
+        batchReprog.update(recepDb.collection('turnos').doc(turnoReprogId), {
+            estado: 'Cancelado - Reprogramación',
+            canceladoEn: serverTimestamp(),
+            canceladoPor: 'recepcion'
+        });
+        batchReprog.delete(recepDb.collection('disponibilidad').doc(slotReprogId));
+        await assertSucceeds(batchReprog.commit());
+
+        const snapSlotReprog = await recepDb.collection('disponibilidad').doc(slotReprogId).get();
+        assert.strictEqual(snapSlotReprog.exists, false, 'El slot reprogramado debe quedar eliminado de /disponibilidad');
+
+        // 2. Suspensión por ausencia de emergencia atómica (update turno + delete disponibilidad)
+        const batchEmerg = recepDb.batch();
+        batchEmerg.update(recepDb.collection('turnos').doc(turnoEmergId), {
+            estado: 'Cancelado: Emergencia Médica',
+            canceladoEn: serverTimestamp(),
+            canceladoPor: 'recepcion'
+        });
+        batchEmerg.delete(recepDb.collection('disponibilidad').doc(slotEmergId));
+        await assertSucceeds(batchEmerg.commit());
+
+        const snapSlotEmerg = await recepDb.collection('disponibilidad').doc(slotEmergId).get();
+        assert.strictEqual(snapSlotEmerg.exists, false, 'El slot suspendido por emergencia debe quedar eliminado de /disponibilidad');
+    });
+
+    // Caso 43 (P1 - 12b): Recepción emite llamado a box en /llamador_turnos y el turnero público puede leerlo
+    await suite.test('43. P1 - Recepción: llamarPacienteRecepcion escribe en /llamador_turnos con esquema válido y lectura pública', async () => {
+        const recepUid = 'recep_p1_12b';
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(recepUid).set({ rol: 'Recepción', activo: true });
+        });
+
+        const recepDb = testEnv.authenticatedContext(recepUid).firestore();
+        const unauthedDb = testEnv.unauthenticatedContext().firestore();
+
+        await assertSucceeds(
+            recepDb.collection('llamador_turnos').doc('turno_box_p1').set({
+                pacienteNombre: 'Marta Gómez',
+                consultorio: 'Recepción / Box 1',
+                medico: 'Recepción Central',
+                especialidad: 'Admisión Hospitalaria',
+                horario: '08:15',
+                llamadoEn: serverTimestamp(),
+                estado: 'llamando'
+            })
+        );
+
+        const snapTv = await assertSucceeds(unauthedDb.collection('llamador_turnos').doc('turno_box_p1').get());
+        assert.strictEqual(snapTv.data().pacienteNombre, 'Marta Gómez');
+        assert.strictEqual(snapTv.data().consultorio, 'Recepción / Box 1');
+    });
+
+    // Caso 44 (P1 - 12c): Médico no puede leer /usuarios/{colegaUid}, pero sí puede obtener nombre/especialidad desde /medicos_publicos/{colegaUid}
+    await suite.test('44. P1 - Interconsultas: médico no puede leer /usuarios/{colegaUid} pero sí /medicos_publicos/{colegaUid}', async () => {
+        const medAUid = 'med_p1_12c_a';
+        const medBUid = 'med_p1_12c_b';
+
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(medAUid).set({ rol: 'Médico', nombre: 'Dra. Emisora', especialidad: 'Clínica Médica', activo: true });
+            await db.collection('usuarios').doc(medBUid).set({ rol: 'Médico', nombre: 'Dr. Cardiólogo', especialidad: 'Cardiología', activo: true });
+            await db.collection('medicos_publicos').doc(medBUid).set({
+                nombre: 'Dr. Cardiólogo',
+                especialidad: 'Cardiología',
+                activo: true
+            });
+        });
+
+        const dbMedA = testEnv.authenticatedContext(medAUid).firestore();
+
+        // Leer usuarios/{colegaUid} está prohibido por firestore.rules (provocaba degradación silenciosa a "Profesional")
+        await assertFails(dbMedA.collection('usuarios').doc(medBUid).get());
+
+        // Leer medicos_publicos/{colegaUid} (fix en obtenerDatosOficialesMedico) sí está permitido
+        const snapColega = await assertSucceeds(dbMedA.collection('medicos_publicos').doc(medBUid).get());
+        assert.strictEqual(snapColega.data().nombre, 'Dr. Cardiólogo');
+        assert.strictEqual(snapColega.data().especialidad, 'Cardiología');
+    });
 });

@@ -10,6 +10,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
 
 # Principio de privilegio mínimo: permisos globales de solo lectura
 permissions:
@@ -56,14 +57,14 @@ jobs:
 
       - name: Auditoría de dependencias (Root)
         run: |
-          npm i --package-lock-only --legacy-peer-deps || true
-          npm audit --audit-level=high || true
+          npm i --package-lock-only --legacy-peer-deps
+          npm audit --audit-level=high
 
       - name: Auditoría de dependencias (Cloud Functions)
         run: |
           cd functions
-          npm i --package-lock-only --legacy-peer-deps || true
-          npm audit --audit-level=high || true
+          npm i --package-lock-only --legacy-peer-deps
+          npm audit --audit-level=high
 
       - name: Auditoría de Integridad SRI en CDNs
         run: |
@@ -88,4 +89,4 @@ jobs:
         run: npm install
 
       - name: Ejecutar Suite de Seguridad y Pruebas Unitarias
-        run: node --test tests/firestore-rules.test.js tests/metricas.test.js
+        run: node --test tests/*.test.js

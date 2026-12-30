@@ -32,7 +32,9 @@ import {
 } from "./ui.js";
 
 import {
-    obtenerSesionActual
+    obtenerSesionActual,
+    esRolRecepcion,
+    esRolAdministracion
 } from "./auth.js";
 
 import { ejecutarUnaVez } from "./guardia.js";
@@ -259,12 +261,22 @@ export async function reprogramarTurnoRecepcion(idDoc, pacienteNombre, horaActua
 
     return await ejecutarUnaVez(`reprogramar-turno-${idDoc}`, async () => {
         try {
-            const sesion = obtenerSesionActual();
-            await updateDoc(doc(db, "turnos", idDoc), {
+            const snapT = await getDoc(doc(db, "turnos", idDoc));
+            const batch = writeBatch(db);
+            batch.update(doc(db, "turnos", idDoc), {
                 estado: "Cancelado - Reprogramación",
                 canceladoEn: serverTimestamp(),
                 canceladoPor: "recepcion"
             });
+            if (snapT.exists()) {
+                const dataT = snapT.data();
+                const medicoUidSlot = dataT.medicoUid || medicoUidSeleccionadoRecepcion;
+                if (medicoUidSlot && dataT.fecha && dataT.horario && dataT.horario.includes(':')) {
+                    const slotId = `${medicoUidSlot}_${dataT.fecha}_${dataT.horario.replace(':', '')}`;
+                    batch.delete(doc(db, "disponibilidad", slotId));
+                }
+            }
+            await batch.commit();
             mostrarToast("Turno liberado para su reprogramación", "info");
             generarAgendaRecepcion();
         } catch (e) {
@@ -506,24 +518,31 @@ export async function ejecutarAusenciaEmergencia() {
     try {
         const snap = await getDocs(query(collection(db, "turnos"), where("fecha", "==", fechaRecepcionSeleccionada)));
         let turnosCancelados = 0;
-        const promesas = [];
+        const batch = writeBatch(db);
 
         snap.forEach((documento) => {
             const t = documento.data();
             if (t.medico === medicoSeleccionadoRecepcion && (!t.estado || !t.estado.includes("Cancelado"))) {
                 let cancelar = (alcance === 'todo_dia') || (alcance === 'desde_hora' && t.horario >= horaDesde);
                 if (cancelar) {
-                    promesas.push(updateDoc(doc(db, "turnos", documento.id), {
+                    batch.update(doc(db, "turnos", documento.id), {
                         estado: "Cancelado: " + motivo,
                         canceladoEn: serverTimestamp(),
                         canceladoPor: "recepcion"
-                    }));
+                    });
+                    const medicoUidSlot = t.medicoUid || medicoUidSeleccionadoRecepcion;
+                    if (medicoUidSlot && t.fecha && t.horario && t.horario.includes(':')) {
+                        const slotId = `${medicoUidSlot}_${t.fecha}_${t.horario.replace(':', '')}`;
+                        batch.delete(doc(db, "disponibilidad", slotId));
+                    }
                     turnosCancelados++;
                 }
             }
         });
 
-        await Promise.all(promesas);
+        if (turnosCancelados > 0) {
+            await batch.commit();
+        }
         cerrarModal('modal-ausencia-emergencia');
         mostrarToast(`Agenda suspendida: ${turnosCancelados} turnos cancelados por emergencia`, "warning");
         generarAgendaRecepcion();
@@ -619,7 +638,7 @@ export async function llamarPacienteRecepcion(idDoc) {
             estado: "llamando"
         });
         if (typeof mostrarToast === 'function') {
-            mostrarToast("Llamado Emitido", `Se notificó a ${turnoData.pacienteNombre} en la Cartelera TV`);
+            mostrarToast(`Llamado emitido: se notificó a ${turnoData.pacienteNombre || 'Paciente'} en la Cartelera TV`, "info");
         }
     } catch (err) {
         console.error("Error al emitir llamado desde recepción:", err);

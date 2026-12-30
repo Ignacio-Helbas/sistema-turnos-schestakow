@@ -29,7 +29,7 @@ jobs:
 
       - name: 1. Auditoría de Seguridad de Dependencias (npm audit)
         run: |
-          npm audit --audit-level=high || true
+          npm audit --audit-level=high
 
       - name: 2. Auditoría de Integridad en Cadena de Suministro (SRI)
         run: |
@@ -37,4 +37,4 @@ jobs:
 
       - name: 3. Ejecución de Pruebas Unitarias y Reglas de Seguridad
         run: |
-          node --test tests/calendario.test.js tests/centros.test.js tests/guardia.test.js tests/interconsultas-unit.test.js tests/metricas.test.js tests/qr-comprobante.test.js tests/firestore-rules.test.js tests/interconsultas-rules.test.js
+          node --test tests/*.test.js
