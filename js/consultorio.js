@@ -111,7 +111,7 @@ export async function cargarAgendaMedico() {
         } else {
             q = query(
                 collection(db, "turnos"),
-                where("medico", "==", nombreMedico),
+                where("medicoUid", "==", sesionActual.uid),
                 where("fecha", "==", hoyStr)
             );
         }
@@ -214,7 +214,7 @@ export async function llamarSiguientePaciente() {
         if (esAdmin) {
             q = query(collection(db, "turnos"), where("fecha", "==", hoyStr));
         } else {
-            q = query(collection(db, "turnos"), where("medico", "==", nombreMedico), where("fecha", "==", hoyStr));
+            q = query(collection(db, "turnos"), where("medicoUid", "==", sesionActual.uid), where("fecha", "==", hoyStr));
         }
         const snap = await getDocs(q);
         if (snap.empty) {
@@ -1212,7 +1212,7 @@ export async function cargarHorariosDisponiblesProximaConsulta(fecha) {
     try {
         const q = query(
             collection(db, "turnos"),
-            where("medico", "==", nombreMed),
+            where("medicoUid", "==", medUid),
             where("fecha", "==", fecha)
         );
         const snap = await getDocs(q);
