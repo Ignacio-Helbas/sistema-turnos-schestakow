@@ -12,12 +12,13 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 
 test('Regresión P1 - CI/CD, SRI y Bugs Funcionales (Recepción e Interconsultas)', async (t) => {
-    await t.test('1. Punto 9: seguridad.yml y pr-ci.yml no ignoran npm audit; audit-cdn-sri.js incluye turnero.html y devuelve exit 1', () => {
+    await t.test('1. Punto 9: seguridad.yml y pr-ci.yml no ignoran npm audit; audit-cdn-sri.js cubre turnero.html, da exit 0 en el repo y exit 1 ante CDNs sin SRI', () => {
         const segYml = fs.readFileSync(path.join(ROOT, '.github/workflows/seguridad.yml'), 'utf8');
         const prYml = fs.readFileSync(path.join(ROOT, '.github/workflows/pr-ci.yml'), 'utf8');
         const sriScript = fs.readFileSync(path.join(ROOT, 'tools/audit-cdn-sri.js'), 'utf8');
@@ -30,13 +31,46 @@ test('Regresión P1 - CI/CD, SRI y Bugs Funcionales (Recepción e Interconsultas
         assert.match(sriScript, /'turnero\.html'/, 'tools/audit-cdn-sri.js debe auditar turnero.html');
         assert.match(sriScript, /process\.exit\(1\)/, 'tools/audit-cdn-sri.js debe salir con código 1 ante scripts sin SRI/crossorigin');
 
-        // Ejecución real del script: hoy los HTML aún usan CDN sin SRI, por lo que debe fallar (status === 1) y mencionar turnero.html
-        const res = spawnSync(process.execPath, [path.join(ROOT, 'tools/audit-cdn-sri.js')], {
+        // A) Ejecución real sobre el repo: con Tailwind compilado, SheetJS/QRCode en vendor y EmailJS con SRI debe devolver 0
+        const resOk = spawnSync(process.execPath, [path.join(ROOT, 'tools/audit-cdn-sri.js')], {
             cwd: ROOT,
             encoding: 'utf8'
         });
-        assert.strictEqual(res.status, 1, `audit-cdn-sri.js debe retornar código 1 cuando hay CDNs sin SRI (recibido: ${res.status})`);
-        assert.match(res.stdout, /\[turnero\.html\]/, 'La salida de audit-cdn-sri.js debe incluir hallazgos de turnero.html');
+        assert.strictEqual(resOk.status, 0, `audit-cdn-sri.js debe retornar código 0 en el repo endurecido (recibido: ${resOk.status})\n${resOk.stdout}\n${resOk.stderr}`);
+        assert.match(resOk.stdout, /Dependencias SIN SRI o CrossOrigin: 0/);
+
+        // B) Ejecución sobre fixture temporal con CDN sin SRI en turnero.html: debe devolver código 1
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sri-test-'));
+        try {
+            fs.writeFileSync(path.join(tmpDir, 'index.html'), '<html></html>');
+            fs.writeFileSync(path.join(tmpDir, 'panel.html'), '<html></html>');
+            fs.writeFileSync(path.join(tmpDir, 'turnero.html'), '<html><script src="https://cdn.example.com/lib.js"></script></html>');
+
+            const resFail = spawnSync(process.execPath, [path.join(ROOT, 'tools/audit-cdn-sri.js')], {
+                cwd: tmpDir,
+                encoding: 'utf8'
+            });
+            assert.strictEqual(resFail.status, 1, `audit-cdn-sri.js debe retornar código 1 ante CDN sin SRI (recibido: ${resFail.status})`);
+            assert.match(resFail.stdout, /\[turnero\.html\]/, 'Debe detectar y reportar el CDN inseguro en turnero.html');
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+
+        // C) Verificar artefactos estáticos y vendor locales
+        assert.ok(fs.existsSync(path.join(ROOT, 'css/tailwind.min.css')), 'Debe existir css/tailwind.min.css compilado');
+        assert.ok(fs.existsSync(path.join(ROOT, 'vendor/xlsx.full.min.js')), 'Debe existir vendor/xlsx.full.min.js');
+        assert.ok(fs.existsSync(path.join(ROOT, 'vendor/qrcode.min.js')), 'Debe existir vendor/qrcode.min.js');
+        for (const htmlFile of ['index.html', 'panel.html', 'turnero.html']) {
+            const html = fs.readFileSync(path.join(ROOT, htmlFile), 'utf8');
+            assert.doesNotMatch(html, /cdn\.tailwindcss\.com/, `${htmlFile} no debe cargar Tailwind Play CDN`);
+            assert.match(html, /href="css\/tailwind\.min\.css"/, `${htmlFile} debe enlazar css/tailwind.min.css`);
+        }
+        const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+        assert.doesNotMatch(indexHtml, /document\.write/, 'index.html no debe usar document.write para fallback QR');
+        assert.doesNotMatch(indexHtml, /cdnjs\.cloudflare\.com/, 'index.html no debe depender de cdnjs.cloudflare.com');
+        const panelHtml = fs.readFileSync(path.join(ROOT, 'panel.html'), 'utf8');
+        assert.doesNotMatch(panelHtml, /cdn\.sheetjs\.com/, 'panel.html no debe cargar xlsx-latest desde CDN');
+        assert.match(panelHtml, /src="vendor\/xlsx\.full\.min\.js"/, 'panel.html debe cargar vendor/xlsx.full.min.js');
     });
 
     await t.test('2. Punto 10: seguridad.yml y pr-ci.yml ejecutan toda la suite con node --test tests/*.test.js', () => {

@@ -44,6 +44,8 @@
       "archivo/**",
       "scratch/**",
       "package*.json",
+      "tailwind.config.js",
+      "css/tailwind.input.css",
       "*.docx",
       "*.log",
       "actions.log",

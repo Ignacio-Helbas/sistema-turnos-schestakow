@@ -10,8 +10,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind CSS (Compilado estáticamente sin Play CDN) -->
+    <link rel="stylesheet" href="css/tailwind.min.css">
     <script>
         if (new URLSearchParams(window.location.search).get('dev') === '1') {
             document.documentElement.classList.add('modo-dev-mobile');
@@ -19,20 +19,10 @@
                 document.body.classList.add('modo-dev-mobile');
             });
         }
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"IBM Plex Sans"', 'system-ui', '"Segoe UI"', 'Arial', 'sans-serif'],
-                        mono: ['"IBM Plex Mono"', 'ui-monospace', 'Consolas', 'monospace']
-                    }
-                }
-            }
-        };
     </script>
     
-    <!-- SheetJS para exportación a Excel -->
-    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+    <!-- SheetJS Local Vendor (v0.20.3, sin CDN mutable) -->
+    <script src="vendor/xlsx.full.min.js"></script>
 
     <!-- Chart.js Local UMD (Sin CDN externo, compatible con CSP estricta) -->
     <script src="vendor/chart.umd.min.js"></script>

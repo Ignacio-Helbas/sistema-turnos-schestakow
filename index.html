@@ -13,29 +13,19 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     
-    <!-- Tailwind CSS (CDN para soporte de clases utilitarias del grid) -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"Public Sans"', 'system-ui', '"Segoe UI"', 'Arial', 'sans-serif'],
-                        mono: ['"IBM Plex Mono"', 'ui-monospace', 'Consolas', 'monospace']
-                    }
-                }
-            }
-        };
-    </script>
+    <!-- Tailwind CSS (Compilado estáticamente sin Play CDN) -->
+    <link rel="stylesheet" href="css/tailwind.min.css">
     
-    <!-- EmailJS -->
-    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+    <!-- EmailJS (Versión fija 3.12.1 con integridad SRI SHA-384) -->
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3.12.1/dist/email.min.js" integrity="sha384-VDbnsk/qjpIVHPQMkJiROI+vW/7cw0k8TFYVLUabm7EWoLEDwcXh09XQ6gQ86Y0B" crossorigin="anonymous"></script>
     
-    <!-- Generador de Código QR Estándar (Offline Local + Fallback CDNJS) -->
+    <!-- Generador de Código QR Estándar (Local Offline + respaldo en vendor/) -->
     <script src="js/qrcode.min.js"></script>
     <script>
         if (typeof QRCode === 'undefined') {
-            document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script>');
+            var qrFallback = document.createElement('script');
+            qrFallback.src = 'vendor/qrcode.min.js';
+            document.head.appendChild(qrFallback);
         }
     </script>
     
