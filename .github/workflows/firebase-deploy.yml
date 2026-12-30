@@ -31,7 +31,7 @@ jobs:
           node-version: '20'
 
       - name: 3. Instalar Firebase CLI (versión fijada)
-        run: npm install -g firebase-tools@15.37.0
+        run: npm install -g firebase-tools@15.40.0
 
       - name: 4. Desplegar en Firebase (Hosting, Reglas e Índices de Firestore)
         env:
