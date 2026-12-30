@@ -456,6 +456,7 @@ export async function confirmarTurnoFirebase() {
                 medicoUid: medicoUid,
                 fecha: fec,
                 horario: hor,
+                turnoId: turnoId,
                 creadoEn: serverTimestamp()
             });
 
@@ -769,6 +770,7 @@ export async function confirmarHorarioCitacionPaciente() {
                 medicoUid: t.medicoUid,
                 fecha: t.fecha,
                 horario: horario,
+                turnoId: citaId,
                 creadoEn: serverTimestamp()
             });
 

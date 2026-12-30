@@ -1,6 +1,7 @@
 {
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "functions": [
     {
@@ -19,16 +20,38 @@
     "ignore": [
       "firebase.json",
       "**/.*",
+      "**/.*/**",
       "**/node_modules/**",
       "firestore.rules",
+      "firestore.indexes.json",
       "README.md",
       "README_SEGURIDAD.md",
       "PLAN.md",
+      "CREDITS.md",
+      "LICENSE",
       "functions/**",
       "scripts/**",
       "docs/**",
       "tests/**",
-      "package*.json"
+      "tools/**",
+      "dist/**",
+      "presentacion-publica/**",
+      "presentacion-inversores/**",
+      "presentacion/**",
+      "capturas-articulo/**",
+      "img_informe/**",
+      "pdf-directorio/**",
+      "archivo/**",
+      "scratch/**",
+      "package*.json",
+      "*.docx",
+      "*.log",
+      "actions.log",
+      "firestore-debug.log",
+      "*.gif",
+      "*.png",
+      "original_informe_apa.txt",
+      "~$*"
     ],
     "headers": [
       {

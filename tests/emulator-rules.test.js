@@ -1445,4 +1445,287 @@ test('Reglas de Seguridad en Emulador de Firestore (Suite Dinámica)', async (su
         // Recepción PUEDE eliminar documento
         await assertSucceeds(docRefRecep.delete());
     });
+
+    // Caso 38 (P0): contacto de paciente como mapa { celular, email } + compatibilidad string legado
+    await suite.test('38. P0 - Paciente: contacto acepta mapa { celular, email }, mapa vacío y string legado; rechaza claves/longitudes inválidas', async () => {
+        const medUid = 'med_contacto_p0';
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(medUid).set({ rol: 'Médico', activo: true });
+        });
+
+        const medDb = testEnv.authenticatedContext(medUid).firestore();
+
+        // Mapa válido con celular y email
+        await assertSucceeds(
+            medDb.collection('pacientes').doc('pac_map_ok').set({
+                dni: '30111222',
+                nombre: 'Lucía',
+                apellido: 'Méndez',
+                contacto: { celular: '2604123456', email: 'lucia.mendez@hospital-schestakow.gob.ar' },
+                creadoEn: serverTimestamp(),
+                creadoPor: medUid
+            })
+        );
+
+        // Mapa vacío (usado en alta de emergencia)
+        await assertSucceeds(
+            medDb.collection('pacientes').doc('pac_map_vacio').set({
+                dni: '30111223',
+                nombre: 'Paciente',
+                apellido: 'Emergencia',
+                contacto: {},
+                creadoEn: serverTimestamp(),
+                creadoPor: medUid
+            })
+        );
+
+        // Clave no permitida dentro del mapa contacto
+        await assertFails(
+            medDb.collection('pacientes').doc('pac_map_clave_invalida').set({
+                dni: '30111224',
+                nombre: 'Juan',
+                apellido: 'Test',
+                contacto: { celular: '2604123456', direccion: 'Calle Falsa 123' },
+                creadoEn: serverTimestamp(),
+                creadoPor: medUid
+            })
+        );
+
+        // Celular mayor a 30 caracteres
+        await assertFails(
+            medDb.collection('pacientes').doc('pac_map_cel_largo').set({
+                dni: '30111225',
+                nombre: 'Juan',
+                apellido: 'Test',
+                contacto: { celular: '1'.repeat(31) },
+                creadoEn: serverTimestamp(),
+                creadoPor: medUid
+            })
+        );
+    });
+
+    // Caso 39 (P0): Anti-DoS en disponibilidad y cancelación pública atómica con turnoId
+    await suite.test('39. P0 - Disponibilidad: rechaza slots huérfanos o IDs falsos; permite reserva + cancelación pública en batch con turnoId', async () => {
+        const unauthedDb = testEnv.unauthenticatedContext().firestore();
+        const medicoUid = 'med_disp_p0';
+        const fecha = '2026-11-12';
+        const horario = '09:30';
+        const slotIdValido = `${medicoUid}_${fecha}_0930`;
+        const turnoId = 'AbCd1234';
+
+        // 1. DoS sin turno en el batch -> DEBE FALLAR
+        await assertFails(
+            unauthedDb.collection('disponibilidad').doc(slotIdValido).set({
+                medicoUid,
+                fecha,
+                horario,
+                turnoId,
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 2. Sin campo turnoId -> DEBE FALLAR
+        await assertFails(
+            unauthedDb.collection('disponibilidad').doc(slotIdValido).set({
+                medicoUid,
+                fecha,
+                horario,
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 3. Batch con slotId malformado (no determinista) -> DEBE FALLAR
+        const batchSlotMalo = unauthedDb.batch();
+        batchSlotMalo.set(unauthedDb.collection('disponibilidad').doc('slot_arbitrario_dos'), {
+            medicoUid,
+            fecha,
+            horario,
+            turnoId,
+            creadoEn: serverTimestamp()
+        });
+        batchSlotMalo.set(unauthedDb.collection('turnos').doc(turnoId), {
+            especialidad: 'Clínica Médica',
+            medico: 'Dr. Prueba',
+            medicoUid,
+            fecha,
+            horario,
+            pacienteNombre: 'Ana Gómez',
+            pacienteDni: '32111222',
+            pacienteCelular: '2604123456',
+            pacienteEmail: 'ana@example.com',
+            codigoConfirmacion: turnoId,
+            canal: 'Web',
+            estado: 'Confirmado',
+            creadoEn: serverTimestamp()
+        });
+        await assertFails(batchSlotMalo.commit());
+
+        // 4. Batch legítimo (slot determinista con turnoId + turno correspondiente) -> DEBE PASAR
+        const batchOk = unauthedDb.batch();
+        batchOk.set(unauthedDb.collection('disponibilidad').doc(slotIdValido), {
+            medicoUid,
+            fecha,
+            horario,
+            turnoId,
+            creadoEn: serverTimestamp()
+        });
+        batchOk.set(unauthedDb.collection('turnos').doc(turnoId), {
+            especialidad: 'Clínica Médica',
+            medico: 'Dr. Prueba',
+            medicoUid,
+            fecha,
+            horario,
+            pacienteNombre: 'Ana Gómez',
+            pacienteDni: '32111222',
+            pacienteCelular: '2604123456',
+            pacienteEmail: 'ana@example.com',
+            codigoConfirmacion: turnoId,
+            canal: 'Web',
+            estado: 'Confirmado',
+            creadoEn: serverTimestamp()
+        });
+        await assertSucceeds(batchOk.commit());
+
+        // 5. Cancelación pública atómica (update turno + delete disponibilidad) -> DEBE PASAR
+        const batchCancel = unauthedDb.batch();
+        batchCancel.update(unauthedDb.collection('turnos').doc(turnoId), {
+            estado: 'Cancelado por Paciente',
+            canceladoEn: serverTimestamp(),
+            canceladoPor: 'paciente'
+        });
+        batchCancel.delete(unauthedDb.collection('disponibilidad').doc(slotIdValido));
+        await assertSucceeds(batchCancel.commit());
+    });
+
+    // Caso 40 (P0): Cierre del bypass en pacientes/{pacienteId}/acceso/{medicoUid}
+    await suite.test('40. P0 - Acceso HC: bloquea turnoId falso/ajeno y emergencia sin auditoría; permite turno válido y emergencia auditada en batch', async () => {
+        const medA = 'med_acceso_a';
+        const medB = 'med_acceso_b';
+        const pacId = 'pac_acceso_p0';
+        const turnoValidoId = 'TURNO_VALIDO_P0';
+        const auditViejaId = 'aud_replay_vieja';
+
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(medA).set({ rol: 'Médico', activo: true });
+            await db.collection('usuarios').doc(medB).set({ rol: 'Médico', activo: true });
+            await db.collection('turnos').doc(turnoValidoId).set({
+                medicoUid: medA,
+                pacienteId: pacId,
+                estado: 'En Consultorio',
+                creadoEn: serverTimestamp()
+            });
+            await db.collection('auditoria').doc(auditViejaId).set({
+                actorUid: medB,
+                actorRol: 'Médico',
+                accion: 'ACCESO_EMERGENCIA',
+                pacienteId: pacId,
+                fecha: serverTimestamp(),
+                detalle: 'Registro previo para probar replay'
+            });
+        });
+
+        const dbMedA = testEnv.authenticatedContext(medA).firestore();
+        const dbMedB = testEnv.authenticatedContext(medB).firestore();
+
+        // 1. Bypass con turnoId inexistente -> DEBE FALLAR
+        await assertFails(
+            dbMedB.collection('pacientes').doc(pacId).collection('acceso').doc(medB).set({
+                medicoUid: medB,
+                turnoId: 'consulta_directa',
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 2. Bypass con turnoId de otro médico (medA) -> DEBE FALLAR
+        await assertFails(
+            dbMedB.collection('pacientes').doc(pacId).collection('acceso').doc(medB).set({
+                medicoUid: medB,
+                turnoId: turnoValidoId,
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 3. Bypass de emergencia sin auditoría en el batch -> DEBE FALLAR
+        await assertFails(
+            dbMedB.collection('pacientes').doc(pacId).collection('acceso').doc(medB).set({
+                medicoUid: medB,
+                motivoEmergencia: 'Intento de acceso sin dejar log en auditoria',
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 4. Intento de replay reutilizando un auditoriaId ya existente -> DEBE FALLAR
+        await assertFails(
+            dbMedB.collection('pacientes').doc(pacId).collection('acceso').doc(medB).set({
+                medicoUid: medB,
+                motivoEmergencia: 'Intento de replay con auditoria vieja',
+                auditoriaId: auditViejaId,
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 5. Acceso legítimo de medA con turnoId real que le pertenece y apunta al paciente -> DEBE PASAR
+        await assertSucceeds(
+            dbMedA.collection('pacientes').doc(pacId).collection('acceso').doc(medA).set({
+                medicoUid: medA,
+                turnoId: turnoValidoId,
+                creadoEn: serverTimestamp()
+            })
+        );
+
+        // 6. Acceso de emergencia legítimo de medB con auditoría atómica en el mismo batch -> DEBE PASAR
+        const nuevaAuditId = 'aud_emerg_p0_ok';
+        const batchEmerg = dbMedB.batch();
+        batchEmerg.set(dbMedB.collection('pacientes').doc(pacId).collection('acceso').doc(medB), {
+            medicoUid: medB,
+            motivoEmergencia: 'Guardia de urgencia con paciente inconsciente',
+            auditoriaId: nuevaAuditId,
+            creadoEn: serverTimestamp()
+        });
+        batchEmerg.set(dbMedB.collection('auditoria').doc(nuevaAuditId), {
+            actorUid: medB,
+            actorRol: 'Médico',
+            accion: 'ACCESO_EMERGENCIA',
+            pacienteId: pacId,
+            fecha: serverTimestamp(),
+            detalle: 'Acceso extraordinario de emergencia'
+        });
+        await assertSucceeds(batchEmerg.commit());
+    });
+
+    // Caso 41 (P0): Revocación inmediata en reglas cuando activo == false (incluso con Custom Claims)
+    await suite.test('41. P0 - Usuario con activo: false pierde acceso operativo en reglas (incluso con Custom Claims), pero puede leer su propio perfil al loguear', async () => {
+        const medBajaUid = 'med_inactivo_p0';
+        const adminBajaUid = 'admin_inactivo_p0';
+
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const db = context.firestore();
+            await db.collection('usuarios').doc(medBajaUid).set({
+                rol: 'Médico',
+                activo: false
+            });
+            await db.collection('usuarios').doc(adminBajaUid).set({
+                rol: 'Administración',
+                activo: false
+            });
+            await db.collection('pacientes').doc('pac_privado_p0').set({
+                dni: '33111222',
+                nombre: 'Sofía',
+                apellido: 'Castro'
+            });
+        });
+
+        const medInactivoDb = testEnv.authenticatedContext(medBajaUid, { rol: 'Médico', permisosAdicionales: [] }).firestore();
+        const adminInactivoDb = testEnv.authenticatedContext(adminBajaUid, { rol: 'Administración', permisosAdicionales: [] }).firestore();
+
+        // Puede leer su propio perfil para que auth.js detecte activo === false y cierre sesión
+        await assertSucceeds(medInactivoDb.collection('usuarios').doc(medBajaUid).get());
+
+        // Pero pierde todo acceso operativo aunque conserve Custom Claims en el JWT
+        await assertFails(medInactivoDb.collection('pacientes').doc('pac_privado_p0').get());
+        await assertFails(adminInactivoDb.collection('usuarios').get());
+        await assertFails(adminInactivoDb.collection('pacientes').doc('pac_privado_p0').get());
+    });
 });

@@ -172,13 +172,15 @@ export async function generarAgendaRecepcion() {
             else if (turno.estado && turno.estado.includes("Cancelado")) badgeColor = "badge-his badge-his-cancelado";
             else if (turno.estado === "Ausente") badgeColor = "badge-his badge-his-ausente";
 
+            const idDocEsc = escaparHTML(turno.idDoc || '');
+            const hsEsc = escaparHTML(hsStr || '');
             const pacNomEsc = escaparHTML(turno.pacienteNombre || 'Paciente');
             const pacDniEsc = escaparHTML(turno.pacienteDni || '');
             const codEsc = escaparHTML(turno.codigoConfirmacion || '');
 
             filas += `
                 <tr class="border-b border-slate-100 hover:bg-slate-50/80 transition" data-estado="${escaparHTML(turno.estado || '')}">
-                    <td class="p-3 font-mono font-bold text-slate-900">${hsStr} hs</td>
+                    <td class="p-3 font-mono font-bold text-slate-900">${hsEsc} hs</td>
                     <td class="p-3 text-xs font-semibold text-slate-500">${escaparHTML(turno.canal || canal)}</td>
                     <td class="p-3">
                         <p class="font-bold text-slate-900 text-sm">${pacNomEsc}</p>
@@ -188,36 +190,37 @@ export async function generarAgendaRecepcion() {
                     <td class="p-3">
                         ${turno.estado === "Confirmado" || turno.estado === "Confirmado Presencial" ? `
                             <div class="flex items-center gap-1.5 flex-wrap">
-                                <button onclick="registrarLlegadaRecepcion('${turno.idDoc}')" class="btn-his-secondary text-xs px-2.5 py-1" title="Registrar llegada a sala">Confirmar llegada</button>
-                                <button onclick="reprogramarTurnoRecepcion('${turno.idDoc}', '${pacNomEsc}', '${hsStr}')" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Liberar horario para reasignar">Reprogramar</button>
-                                <button onclick="imprimirComprobanteTurnoRecepcion('${turno.idDoc}', '${pacNomEsc}', '${pacDniEsc}', '${hsStr}', '${codEsc}')" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante institucional">Comprobante</button>
-                                <button onclick="cancelarTurnoRecepcion('${turno.idDoc}')" class="btn-his-danger text-xs px-2 py-1" title="Cancelar turno">Liberar</button>
+                                <button data-id="${idDocEsc}" onclick="registrarLlegadaRecepcion(this.dataset.id)" class="btn-his-secondary text-xs px-2.5 py-1" title="Registrar llegada a sala">Confirmar llegada</button>
+                                <button data-id="${idDocEsc}" data-nombre="${pacNomEsc}" data-hora="${hsEsc}" onclick="reprogramarTurnoRecepcion(this.dataset.id, this.dataset.nombre, this.dataset.hora)" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Liberar horario para reasignar">Reprogramar</button>
+                                <button data-id="${idDocEsc}" data-nombre="${pacNomEsc}" data-dni="${pacDniEsc}" data-hora="${hsEsc}" data-codigo="${codEsc}" onclick="imprimirComprobanteTurnoRecepcion(this.dataset.id, this.dataset.nombre, this.dataset.dni, this.dataset.hora, this.dataset.codigo)" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante institucional">Comprobante</button>
+                                <button data-id="${idDocEsc}" onclick="cancelarTurnoRecepcion(this.dataset.id)" class="btn-his-danger text-xs px-2 py-1" title="Cancelar turno">Liberar</button>
                             </div>
                         ` : (turno.estado === "En Espera" ? `
                             <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="badge-his badge-his-espera text-[11px]">En Sala</span>
-                                <button onclick="llamarPacienteRecepcion('${turno.idDoc}')" class="btn-his-secondary text-xs px-2 py-1" title="Llamar a ventanilla / box de recepción">Llamar a Box</button>
-                                <button onclick="imprimirComprobanteTurnoRecepcion('${turno.idDoc}', '${pacNomEsc}', '${pacDniEsc}', '${hsStr}', '${codEsc}')" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante institucional">Comprobante</button>
-                                <button onclick="cancelarTurnoRecepcion('${turno.idDoc}')" class="btn-his-danger text-xs px-2 py-1">Liberar</button>
+                                <button data-id="${idDocEsc}" onclick="llamarPacienteRecepcion(this.dataset.id)" class="btn-his-secondary text-xs px-2 py-1" title="Llamar a ventanilla / box de recepción">Llamar a Box</button>
+                                <button data-id="${idDocEsc}" data-nombre="${pacNomEsc}" data-dni="${pacDniEsc}" data-hora="${hsEsc}" data-codigo="${codEsc}" onclick="imprimirComprobanteTurnoRecepcion(this.dataset.id, this.dataset.nombre, this.dataset.dni, this.dataset.hora, this.dataset.codigo)" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante institucional">Comprobante</button>
+                                <button data-id="${idDocEsc}" onclick="cancelarTurnoRecepcion(this.dataset.id)" class="btn-his-danger text-xs px-2 py-1">Liberar</button>
                             </div>
                         ` : (turno.estado === "Atendido" ? `
                             <div class="flex items-center gap-1.5">
                                 <span class="badge-his badge-his-atendido text-[11px]">Atendido</span>
-                                <button onclick="imprimirComprobanteTurnoRecepcion('${turno.idDoc}', '${pacNomEsc}', '${pacDniEsc}', '${hsStr}', '${codEsc}')" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante">Comprobante</button>
+                                <button data-id="${idDocEsc}" data-nombre="${pacNomEsc}" data-dni="${pacDniEsc}" data-hora="${hsEsc}" data-codigo="${codEsc}" onclick="imprimirComprobanteTurnoRecepcion(this.dataset.id, this.dataset.nombre, this.dataset.dni, this.dataset.hora, this.dataset.codigo)" class="btn-his-text text-xs px-2 py-1 text-slate-700 hover:text-slate-900 border border-slate-200 rounded" title="Imprimir comprobante">Comprobante</button>
                             </div>
                         ` : ''))}
                     </td>
                 </tr>
             `;
         } else {
+            const hsEsc = escaparHTML(hsStr || '');
             filas += `
                 <tr class="border-b border-slate-100 hover:bg-slate-50/50 transition" data-estado="Libre">
-                    <td class="p-3 font-mono font-bold text-slate-400">${hsStr} hs</td>
+                    <td class="p-3 font-mono font-bold text-slate-400">${hsEsc} hs</td>
                     <td class="p-3 text-xs font-semibold text-slate-400">${canal}</td>
                     <td class="p-3 text-xs text-slate-400 italic">Horario disponible para asignación presencial o web</td>
                     <td class="p-3"><span class="badge-his bg-slate-100 text-slate-500 border-slate-200">Libre</span></td>
                     <td class="p-3">
-                        <button onclick="abrirModalDarTurno('${hsStr}')" class="btn-his-primary text-xs px-2.5 py-1 shadow-xs">+ Asignar</button>
+                        <button data-hora="${hsEsc}" onclick="abrirModalDarTurno(this.dataset.hora)" class="btn-his-primary text-xs px-2.5 py-1 shadow-xs">+ Asignar</button>
                     </td>
                 </tr>
             `;

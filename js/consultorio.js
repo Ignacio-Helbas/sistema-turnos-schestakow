@@ -291,13 +291,15 @@ export async function buscarPacientePorDni(dniParam) {
                 esDemo: true
             });
 
+            const auditRef = doc(collection(db, "auditoria"));
             batch.set(doc(db, "pacientes", nuevoPacienteId, "acceso", sesionActual.uid), {
                 medicoUid: sesionActual.uid,
                 creadoEn: serverTimestamp(),
-                motivoEmergencia: "Alta inicial de paciente por consultorio"
+                motivoEmergencia: "Alta inicial de paciente por consultorio",
+                auditoriaId: auditRef.id
             });
 
-            batch.set(doc(collection(db, "auditoria")), {
+            batch.set(auditRef, {
                 actorUid: sesionActual.uid,
                 actorRol: sesionActual.rol,
                 accion: "ALTA_PACIENTE_HC",
@@ -834,14 +836,15 @@ export async function ejecutarAccesoEmergencia() {
         }
 
         const batch = writeBatch(db);
+        const auditRef = doc(collection(db, "auditoria"));
         const accesoRef = doc(db, "pacientes", pacienteId, "acceso", sesionActual.uid);
         batch.set(accesoRef, {
             medicoUid: sesionActual.uid,
             creadoEn: serverTimestamp(),
-            motivoEmergencia: motivo
+            motivoEmergencia: motivo,
+            auditoriaId: auditRef.id
         });
 
-        const auditRef = doc(collection(db, "auditoria"));
         batch.set(auditRef, {
             actorUid: sesionActual.uid,
             actorRol: sesionActual.rol,
@@ -1424,7 +1427,7 @@ export function imprimirComprobanteCitacion() {
     if (!ultimaCitacionGenerada) return;
     const c = ultimaCitacionGenerada;
     const esExacto = c.modoHorario === 'exacto';
-    const horarioTexto = esExacto ? `${c.horario} hs` : `Pendiente de elección por el paciente`;
+    const horarioTexto = esExacto ? `${escaparHTML(c.horario)} hs` : `Pendiente de elección por el paciente`;
 
     const printWin = window.open('', '_blank', 'width=600,height=520');
     if (!printWin) {
@@ -1433,7 +1436,16 @@ export function imprimirComprobanteCitacion() {
     }
 
     const urlBase = window.location.href.split('panel.html')[0];
-    const linkCita = `${urlBase}index.html?cita=${c.id}`;
+    const linkCita = `${urlBase}index.html?cita=${encodeURIComponent(c.id || '')}`;
+
+    const pacNomEsc = escaparHTML(c.pacienteNombre);
+    const pacDniEsc = escaparHTML(c.pacienteDni);
+    const medEsc = escaparHTML(c.medico);
+    const espEsc = escaparHTML(c.especialidad);
+    const fecEsc = escaparHTML(c.fecha);
+    const motEsc = c.motivoCitacion ? escaparHTML(c.motivoCitacion) : '';
+    const codEsc = escaparHTML(c.codigoConfirmacion);
+    const linkEsc = escaparHTML(linkCita);
 
     printWin.document.write(`
         <!DOCTYPE html>
@@ -1459,17 +1471,17 @@ export function imprimirComprobanteCitacion() {
                 <div class="subtitle">Orden de Citación y Seguimiento Médico</div>
             </div>
             <div class="box">
-                <div class="row"><span class="label">Paciente:</span> <span>${c.pacienteNombre} (DNI ${c.pacienteDni})</span></div>
-                <div class="row"><span class="label">Profesional:</span> <span>${c.medico} (${c.especialidad})</span></div>
-                <div class="row"><span class="label">Fecha Asignada:</span> <span class="val">${c.fecha}</span></div>
+                <div class="row"><span class="label">Paciente:</span> <span>${pacNomEsc} (DNI ${pacDniEsc})</span></div>
+                <div class="row"><span class="label">Profesional:</span> <span>${medEsc} (${espEsc})</span></div>
+                <div class="row"><span class="label">Fecha Asignada:</span> <span class="val">${fecEsc}</span></div>
                 <div class="row"><span class="label">Horario:</span> <span class="val">${horarioTexto}</span></div>
-                ${c.motivoCitacion ? `<div class="row"><span class="label">Indicación / Plan:</span> <span>${c.motivoCitacion}</span></div>` : ''}
-                <div class="row"><span class="label">Código de Turno:</span> <span style="font-family: monospace;">${c.codigoConfirmacion}</span></div>
+                ${motEsc ? `<div class="row"><span class="label">Indicación / Plan:</span> <span>${motEsc}</span></div>` : ''}
+                <div class="row"><span class="label">Código de Turno:</span> <span style="font-family: monospace;">${codEsc}</span></div>
             </div>
             ${!esExacto ? `
                 <div style="background:#ecfdf5; border:1px solid #a7f3d0; padding:10px; border-radius:6px; font-size:12px; margin-bottom:14px; text-align:center;">
                     <strong>Elección de Horario:</strong> Ingresá al siguiente enlace para elegir tu horario preferido del día asignado:<br>
-                    <span style="font-family:monospace; color:#047857; word-break:break-all; font-weight:bold;">${linkCita}</span>
+                    <span style="font-family:monospace; color:#047857; word-break:break-all; font-weight:bold;">${linkEsc}</span>
                 </div>
             ` : ''}
             <div class="footer">

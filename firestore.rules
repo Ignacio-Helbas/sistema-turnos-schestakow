@@ -60,7 +60,7 @@ service cloud.firestore {
     //   - fecha: string ISO (YYYY-MM-DD)
     //   - horario: string (HH:mm)
     //   - creadoEn: timestamp
-    //   - turnoId: string (opcional, 8-64 caracteres alfanumérico)
+    //   - turnoId: string (obligatorio, 8-64 caracteres [a-zA-Z0-9_-])
     //
     // Collection: pacientes/{pacienteId}
     // Document ID: Identificador único del paciente
@@ -70,7 +70,7 @@ service cloud.firestore {
     //   - apellido: string (1-100 caracteres)
     //   - fechaNacimiento: string (opcional, YYYY-MM-DD)
     //   - sexo: string (opcional, <= 20 caracteres)
-    //   - contacto: string (opcional, <= 50 caracteres)
+    //   - contacto: map { celular?: string (<= 30), email?: string (<= 100) } o string legado (opcional, <= 50 caracteres)
     //   - cobertura: string (opcional, <= 100 caracteres)
     //   - creadoEn: timestamp
     //   - creadoPor: string UID
@@ -93,8 +93,10 @@ service cloud.firestore {
     // Subcollection: pacientes/{pacienteId}/acceso/{medicoUid}
     // Fields:
     //   - medicoUid: string (UID del médico)
-    //   - turnoId: string (opcional)
-    //   - motivoEmergencia: string (opcional, >= 10 caracteres)
+    //   - turnoId: string (opcional, <= 128 caracteres, verificado en /turnos/{turnoId})
+    //   - motivoEmergencia: string (opcional, 10-500 caracteres)
+    //   - auditoriaId: string (opcional, <= 128 caracteres, verificado en batch en /auditoria/{auditoriaId})
+    //   - creadoEn: timestamp (opcional)
     //   - concedidoEn: timestamp (opcional)
     //
     // Collection: auditoria/{auditId} (APPEND-ONLY)
@@ -207,17 +209,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.get(['firebase', 'sign_in_provider'], 'password') != 'anonymous';
     }
 
-    // 1. Obtiene los datos del documento de usuario en Firestore ÚNICAMENTE si faltan claims en el token
+    // 1. Obtiene los datos del documento de usuario en Firestore siempre que esté autenticado y exista
+    // (garantiza la verificación de activo != false incluso con Custom Claims cacheados en el JWT)
     function getUserData() {
-      let hasTokenClaims = isSignedIn()
-                        && request.auth.token.get('rol', null) != null 
-                        && request.auth.token.get('permisosAdicionales', null) != null;
       return !isSignedIn() ? {} : (
-        hasTokenClaims ? {} : (
-          exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) ?
-            get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data : {}
-        )
+        exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) ?
+          get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data : {}
       );
+    }
+
+    // 1b. Verifica que el perfil de usuario no haya sido desactivado (activo != false)
+    function isUserActivo(userDoc) {
+      return userDoc.get('activo', true) == true;
     }
 
     // 2. Extracción de Rol: prefiere claim del token, fallback a Firestore
@@ -238,24 +241,24 @@ service cloud.firestore {
     // EVALUADORES DE ROL BASE CON CACHÉ userDoc (PUNTO 2: SIN ADMIN ADENTRO)
     // =========================================================================
     function isSuperAdminDoc(userDoc) {
-      return isStaff() && getUserRol(userDoc) == 'Administración';
+      return isStaff() && isUserActivo(userDoc) && getUserRol(userDoc) == 'Administración';
     }
 
     function isRecepcionDoc(userDoc) {
       let rol = getUserRol(userDoc);
-      return isStaff() && (
+      return isStaff() && isUserActivo(userDoc) && (
         rol in ['Recepción', 'Recepcionista', 'Administrativo', 'Administración']
       );
     }
 
     function isMedicoDoc(userDoc) {
       let rol = getUserRol(userDoc);
-      return isStaff() && rol in ['Médico', 'medico', 'Medico'];
+      return isStaff() && isUserActivo(userDoc) && rol in ['Médico', 'medico', 'Medico'];
     }
 
     function isEnfermeriaDoc(userDoc) {
       let rol = getUserRol(userDoc);
-      return isStaff() && rol in ['Enfermería', 'Enfermeria', 'Enfermero', 'Enfermera'];
+      return isStaff() && isUserActivo(userDoc) && rol in ['Enfermería', 'Enfermeria', 'Enfermero', 'Enfermera'];
     }
 
     function isCoordinadorQuirofanoDoc(userDoc) {
@@ -615,7 +618,7 @@ service cloud.firestore {
     // VULN-01 Resuelta: Eliminado definitivamente el borrado permisivo no autenticado.
     // La eliminación anónima solo se autoriza si se ejecuta en el mismo lote atómico (batch)
     // que la cancelación legítima del turno correspondiente (verificado mediante getAfter).
-    function isValidDisponibilidadCreate() {
+    function isValidDisponibilidadCreate(slotId) {
       let data = request.resource.data;
       let allowedKeys = ['medicoUid', 'fecha', 'horario', 'creadoEn', 'turnoId'];
       return data.keys().hasOnly(allowedKeys)
@@ -623,7 +626,16 @@ service cloud.firestore {
         && data.fecha is string && data.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.horario is string && data.horario.matches('^[0-9]{2}:[0-9]{2}$')
         && (data.creadoEn == request.time || data.creadoEn is timestamp)
-        && (!('turnoId' in data) || (data.turnoId is string && data.turnoId.size() >= 8 && data.turnoId.size() <= 64));
+        && 'turnoId' in data
+        && data.turnoId is string
+        && data.turnoId.size() >= 8
+        && data.turnoId.size() <= 64
+        && data.turnoId.matches('^[a-zA-Z0-9_-]{8,64}$')
+        && slotId == data.medicoUid + '_' + data.fecha + '_' + data.horario[0:2] + data.horario[3:5]
+        && existsAfter(/databases/$(database)/documents/turnos/$(data.turnoId))
+        && getAfter(/databases/$(database)/documents/turnos/$(data.turnoId)).data.medicoUid == data.medicoUid
+        && getAfter(/databases/$(database)/documents/turnos/$(data.turnoId)).data.fecha == data.fecha
+        && getAfter(/databases/$(database)/documents/turnos/$(data.turnoId)).data.horario == data.horario;
     }
 
     function isSlotLiberablePorPaciente() {
@@ -640,7 +652,7 @@ service cloud.firestore {
     match /disponibilidad/{slotId} {
       allow read: if true;
       allow create: if !exists(/databases/$(database)/documents/disponibilidad/$(slotId))
-        && isValidDisponibilidadCreate();
+        && isValidDisponibilidadCreate(slotId);
       allow delete: if isSuperAdmin()
         || isRecepcion()
         || isSlotLiberablePorPaciente();
@@ -650,6 +662,17 @@ service cloud.firestore {
     // ==========================================
     // REGLAS: HISTORIA CLÍNICA (MODELO SEGURO E INMUTABLE)
     // ==========================================
+
+    function isValidContactoPaciente(contacto) {
+      return (
+        contacto is map
+        && contacto.keys().hasOnly(['celular', 'email'])
+        && (!('celular' in contacto) || (contacto.celular is string && contacto.celular.size() <= 30))
+        && (!('email' in contacto) || (contacto.email is string && contacto.email.size() <= 100))
+      ) || (
+        contacto is string && contacto.size() <= 50
+      );
+    }
 
     function isValidPaciente() {
       let data = request.resource.data;
@@ -663,8 +686,40 @@ service cloud.firestore {
         && data.apellido is string && data.apellido.size() > 0 && data.apellido.size() <= 100
         && (!('fechaNacimiento' in data) || (data.fechaNacimiento is string && (data.fechaNacimiento.size() == 0 || data.fechaNacimiento.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && (!('sexo' in data) || (data.sexo is string && data.sexo.size() <= 20))
-        && (!('contacto' in data) || (data.contacto is string && data.contacto.size() <= 50))
+        && (!('contacto' in data) || isValidContactoPaciente(data.contacto))
         && (!('cobertura' in data) || (data.cobertura is string && data.cobertura.size() <= 100));
+    }
+
+    function turnoCoincideConMedicoYPaciente(pacienteId, turnoId) {
+      let turno = get(/databases/$(database)/documents/turnos/$(turnoId)).data;
+      return turno.get('medicoUid', '') == request.auth.uid
+        && turno.get('pacienteId', '') == pacienteId;
+    }
+
+    function tieneTurnoValidoParaPaciente(pacienteId, turnoId) {
+      return turnoId is string
+        && turnoId.size() > 0
+        && turnoId.size() <= 128
+        && turnoId.matches('^[^/]+$')
+        && exists(/databases/$(database)/documents/turnos/$(turnoId))
+        && turnoCoincideConMedicoYPaciente(pacienteId, turnoId);
+    }
+
+    function tieneAuditoriaEmergenciaEnBatch(pacienteId) {
+      let data = request.resource.data;
+      return 'motivoEmergencia' in data
+        && data.motivoEmergencia is string
+        && data.motivoEmergencia.size() >= 10
+        && data.motivoEmergencia.size() <= 500
+        && 'auditoriaId' in data
+        && data.auditoriaId is string
+        && data.auditoriaId.size() > 0
+        && data.auditoriaId.size() <= 128
+        && data.auditoriaId.matches('^[^/]+$')
+        && !exists(/databases/$(database)/documents/auditoria/$(data.auditoriaId))
+        && existsAfter(/databases/$(database)/documents/auditoria/$(data.auditoriaId))
+        && getAfter(/databases/$(database)/documents/auditoria/$(data.auditoriaId)).data.actorUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/auditoria/$(data.auditoriaId)).data.get('pacienteId', '') == pacienteId;
     }
 
     // 1. Pacientes (Solo datos demográficos)
@@ -718,15 +773,24 @@ service cloud.firestore {
         allow read: if isSuperAdmin() || (isMedico() && request.auth.uid == medicoUid);
         
         // El médico solo puede crear acceso si:
-        // A) Tiene turno legítimo asignado con ese paciente
-        // B) Es una emergencia declarada con motivo >= 10 caracteres
+        // A) Tiene turno legítimo asignado con ese paciente (verificado en /turnos/{turnoId})
+        // B) Es una emergencia declarada con motivo >= 10 caracteres y registro atómico en /auditoria/{auditoriaId}
         // C) SuperAdmin
         allow create: if isSuperAdmin() || (
           isMedico()
           && request.auth.uid == medicoUid
+          && request.resource.data.keys().hasOnly([
+            'medicoUid', 'turnoId', 'motivoEmergencia', 'auditoriaId', 'creadoEn', 'concedidoEn'
+          ])
+          && request.resource.data.medicoUid == request.auth.uid
+          && (!('turnoId' in request.resource.data) || (request.resource.data.turnoId is string && request.resource.data.turnoId.size() <= 128))
+          && (!('motivoEmergencia' in request.resource.data) || (request.resource.data.motivoEmergencia is string && request.resource.data.motivoEmergencia.size() <= 500))
+          && (!('auditoriaId' in request.resource.data) || (request.resource.data.auditoriaId is string && request.resource.data.auditoriaId.size() <= 128))
+          && (!('creadoEn' in request.resource.data) || request.resource.data.creadoEn == request.time || request.resource.data.creadoEn is timestamp)
+          && (!('concedidoEn' in request.resource.data) || request.resource.data.concedidoEn == request.time || request.resource.data.concedidoEn is timestamp)
           && (
-            ('turnoId' in request.resource.data && request.resource.data.turnoId is string)
-            || (request.resource.data.get('motivoEmergencia', '').size() >= 10)
+            ('turnoId' in request.resource.data && tieneTurnoValidoParaPaciente(pacienteId, request.resource.data.turnoId))
+            || tieneAuditoriaEmergenciaEnBatch(pacienteId)
           )
         );
 

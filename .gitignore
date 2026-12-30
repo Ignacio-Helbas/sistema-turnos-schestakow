@@ -68,3 +68,4 @@ eye_toggle_demo.*
 scratch/
 .jdk21/
 .config/
+.venv/
