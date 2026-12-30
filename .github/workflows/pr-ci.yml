@@ -27,7 +27,17 @@ jobs:
       - name: Instalar dependencias
         run: npm install
 
-      - name: 1. Auditoría de Seguridad de Dependencias (npm audit)
+      # Gate bloqueante: audita solo dependencias de producción de la raíz (--omit=dev).
+      # Las devDependencies (firebase-tools, @firebase/rules-unit-testing, puppeteer-core, etc.)
+      # son herramientas de test/CLI y no código servido en Firebase Hosting.
+      - name: 1. Auditoría de Seguridad de Dependencias de Producción (npm audit --omit=dev)
+        run: |
+          npm audit --omit=dev --audit-level=high
+
+      # Reporte informativo del árbol completo (incluye devDependencies de test/CLI).
+      # No bloquea el PR para evitar falsos bloqueos por tooling que no se despliega.
+      - name: 1b. Reporte Informativo de Dependencias Completas (devDependencies)
+        continue-on-error: true
         run: |
           npm audit --audit-level=high
 
